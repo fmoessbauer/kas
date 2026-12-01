@@ -138,3 +138,31 @@ def test_signed_ssh_key(monkeykas, tmpdir):
 
     with pytest.raises(RepoRefError):
         kas.kas(['checkout', 'test-ssh-key.yml'])
+
+
+def test_ssh_handler_rejects_foreign_signatures():
+    from types import SimpleNamespace
+    from kas.keyhandler import SSHKeyHandler
+
+    handler = SSHKeyHandler.__new__(SSHKeyHandler)
+    handler.signers = {'internal': {'fingerprint': 'SHA256:aaa'},
+                       'other': {'fingerprint': 'SHA256:bbb'}}
+    repo = SimpleNamespace(allowed_signers=['internal'],
+                           get_type=lambda: 'git')
+
+    def check(output):
+        return handler.validate_allowed_signer(repo, output)[0]
+
+    assert check('Good "git" signature for "a" with ED25519 key SHA256:aaa')
+    assert not check('Good "git" signature for "b" with ED25519 key '
+                     'SHA256:bbb')
+    # same key listed under two signer names
+    handler.signers['alias'] = {'fingerprint': 'SHA256:bbb'}
+    repo.allowed_signers = ['alias']
+    assert handler.validate_allowed_signer(
+        repo, 'Good "git" signature for "b" with ED25519 key SHA256:bbb') \
+        == (True, 'alias')
+    repo.allowed_signers = ['internal']
+    # GPG result, e.g. from a configured GPG signer
+    assert not check('[GNUPG:] GOODSIG 62B133153E68CF34 Vendor\n'
+                     '[GNUPG:] TRUST_ULTIMATE 0 pgp')
