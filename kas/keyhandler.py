@@ -25,6 +25,7 @@
 """
 
 import logging
+import re
 import subprocess
 from pathlib import Path
 from git.config import GitConfigParser
@@ -266,8 +267,19 @@ class SSHKeyHandler(KeyHandler):
 
     def validate_allowed_signer(self, repo, output):
         super().validate_allowed_signer(repo, output)
-        fp = output.split()[-1]
-        return (True, self._keyid(fp))
+        # Only accept SSH verification results. Git selects the backend
+        # based on the signature, so a GPG signature may verify as well.
+        match = re.search(r'^Good "git" signature for .* with \S+ key '
+                          r'(\S+)$', output, re.MULTILINE)
+        if not match:
+            return (False, None)
+        fp = match.group(1)
+        # A key may be listed under multiple signer names
+        allowed = [k for k in repo.allowed_signers
+                   if self.signers[k]['fingerprint'] == fp]
+        if not allowed:
+            return (False, self._keyid(fp))
+        return (True, allowed[0])
 
     def get_key_repr(self, keyname):
         signer = self.signers.get(keyname)
